@@ -5,7 +5,7 @@ on:
     inputs:
       openwrt_release:
         description: OpenWrt release
-        default: "25.12.5"
+        default: "25.12.7"
         required: true
       target:
         description: OpenWrt target
@@ -23,12 +23,17 @@ on:
         description: OpenWrt SDK variant
         default: "gcc-14.3.0_musl"
         required: true
+      firmware:
+        description: Optional sysupgrade image (25.12.7 only)
+        type: choice
+        default: packages
+        options: [packages, ax3000t, ax6000-stock, bpi-r3, all]
   push:
     tags:
       - "awg3.1-*"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   AWG_KERNEL_TAG: v3.1.20260906
@@ -48,19 +53,40 @@ jobs:
       sdk_variant: ${{ steps.resolve.outputs.sdk_variant }}
       package_ext: ${{ steps.resolve.outputs.package_ext }}
       release_id: ${{ steps.resolve.outputs.release_id }}
+      boards: ${{ steps.resolve.outputs.boards }}
       build_id: ${{ steps.resolve.outputs.build_id }}
     steps:
       - id: resolve
         name: Resolve build tuple
+        env:
+          REQUEST_RELEASE: ${{ inputs.openwrt_release }}
+          REQUEST_TARGET: ${{ inputs.target }}
+          REQUEST_SUBTARGET: ${{ inputs.subtarget }}
+          REQUEST_ARCH: ${{ inputs.pkgarch }}
+          REQUEST_SDK: ${{ inputs.sdk_variant }}
+          FIRMWARE: ${{ inputs.firmware }}
         run: |
           set -euo pipefail
 
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            openwrt_release="${{ inputs.openwrt_release || '25.12.5' }}"
-            target="${{ inputs.target || 'mediatek' }}"
-            subtarget="${{ inputs.subtarget || 'filogic' }}"
-            pkgarch="${{ inputs.pkgarch || 'aarch64_cortex-a53' }}"
-            sdk_variant="${{ inputs.sdk_variant || 'gcc-14.3.0_musl' }}"
+            openwrt_release="${REQUEST_RELEASE:-25.12.7}"
+            target="${REQUEST_TARGET:-mediatek}"
+            subtarget="${REQUEST_SUBTARGET:-filogic}"
+            pkgarch="${REQUEST_ARCH:-aarch64_cortex-a53}"
+            sdk_variant="${REQUEST_SDK:-gcc-14.3.0_musl}"
+            for field in "$openwrt_release" "$target" "$subtarget" "$pkgarch" "$sdk_variant"; do
+              [[ "$field" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || exit 1
+            done
+            case "${FIRMWARE:-packages}" in
+              packages) boards='[]' ;;
+              all) boards='["ax3000t","ax6000-stock","bpi-r3"]' ;;
+              ax3000t|ax6000-stock|bpi-r3) boards=$(jq -cn --arg b "$FIRMWARE" '[$b]') ;;
+              *) exit 1 ;;
+            esac
+            if [[ "$boards" != '[]' ]]; then
+              test "$openwrt_release/$target/$subtarget/$pkgarch/$sdk_variant" = '25.12.7/mediatek/filogic/aarch64_cortex-a53/gcc-14.3.0_musl'
+            fi
+            echo "boards=$boards" >> "$GITHUB_OUTPUT"
             release_id="awg3.1-${openwrt_release}-${target}-${subtarget}-${pkgarch}"
             case "${openwrt_release}" in
               25.12.*)
@@ -150,6 +176,9 @@ jobs:
           sdk_url="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}/${sdk_name}"
           mkdir -p sdk
           curl -L --fail --retry 3 --output sdk/sdk.tar.zst "${sdk_url}"
+          if [[ "$sdk_name" == openwrt-sdk-25.12.7-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst ]]; then
+            echo "de190954b4beff475f1b1a4dcd076ad55612a66ab3db4e01abada876ef8348bb  sdk/sdk.tar.zst" | sha256sum -c -
+          fi
           tar -I zstd -xf sdk/sdk.tar.zst -C sdk
           sdk_dir="$(find "$PWD/sdk" -maxdepth 1 -type d -name 'openwrt-sdk-*' | head -n1)"
           test -n "${sdk_dir}"
@@ -235,6 +264,9 @@ jobs:
           sdk_url="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}/${sdk_name}"
           mkdir -p sdk
           curl -L --fail --retry 3 --output sdk/sdk.tar.zst "${sdk_url}"
+          if [[ "$sdk_name" == openwrt-sdk-25.12.7-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst ]]; then
+            echo "de190954b4beff475f1b1a4dcd076ad55612a66ab3db4e01abada876ef8348bb  sdk/sdk.tar.zst" | sha256sum -c -
+          fi
           tar -I zstd -xf sdk/sdk.tar.zst -C sdk
           sdk_dir="$(find "$PWD/sdk" -maxdepth 1 -type d -name 'openwrt-sdk-*' | head -n1)"
           test -n "${sdk_dir}"
@@ -291,6 +323,9 @@ jobs:
           sdk_url="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${OPENWRT_TARGET}/${OPENWRT_SUBTARGET}/${sdk_name}"
           mkdir -p sdk
           curl -L --fail --retry 3 --output sdk/sdk.tar.zst "${sdk_url}"
+          if [[ "$sdk_name" == openwrt-sdk-25.12.7-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst ]]; then
+            echo "de190954b4beff475f1b1a4dcd076ad55612a66ab3db4e01abada876ef8348bb  sdk/sdk.tar.zst" | sha256sum -c -
+          fi
           tar -I zstd -xf sdk/sdk.tar.zst -C sdk
           sdk_dir="$(find "$PWD/sdk" -maxdepth 1 -type d -name 'openwrt-sdk-*' | head -n1)"
           test -n "${sdk_dir}"
@@ -319,6 +354,8 @@ jobs:
           if-no-files-found: error
 
   release:
+    permissions:
+      contents: write
     name: Publish release
     needs:
       - resolve
@@ -363,3 +400,32 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ env.RELEASE_ID }}
           files: "release-assets/*.${{ env.OPENWRT_PACKAGE_EXT }}"
+
+  firmware:
+    needs: [resolve, build-kmod, build-luci, build-tools]
+    if: github.event_name == 'workflow_dispatch' && needs.resolve.outputs.boards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJSON(needs.resolve.outputs.boards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: openwrt-${{ needs.resolve.outputs.build_id }}-*
+          path: awg-apks
+          merge-multiple: true
+      - name: Assemble and verify sysupgrade
+        env:
+          BOARD: ${{ matrix.board }}
+        run: bash scripts/build-image.sh "$BOARD" awg-apks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}-25.12.7-awg31
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
