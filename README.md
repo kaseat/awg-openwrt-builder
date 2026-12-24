@@ -2,6 +2,45 @@
 
 OpenWrt builder for AmneziaWG 3.1 packages.
 
+## Firmware images
+
+The optional `firmware` input builds sysupgrade images for OpenWrt 25.12.7
+(mediatek/filogic, aarch64_cortex-a53, kernel 6.12.122). Each run builds the
+three AWG packages once, then starts one isolated ImageBuilder job per board.
+The SDK and ImageBuilder archives have pinned SHA256 checksums. The module
+must declare the exact kernel ABI before it can enter the image.
+
+| Input | Expected /tmp/sysinfo/board_name | Sysupgrade format |
+| --- | --- | --- |
+| `ax3000t` | `xiaomi,mi-router-ax3000t` | .bin, stock layout only |
+| `ax6000-stock` | `xiaomi,redmi-router-ax6000-stock` | .bin, stock layout only |
+| `bpi-r3` | `bananapi,bpi-r3` | .itb |
+| `all` | All three profiles | Three separate artifacts |
+| `packages` | Default, APK builds only | No firmware |
+
+To run on the firmware branch with GitHub CLI, use
+
+```sh
+gh workflow run build.yml --ref firmware/filogic-25.12.7 -f openwrt_release=25.12.7 -f firmware=ax3000t
+# Use the run ID returned by GitHub. Download one artifact into an empty directory.
+gh run download RUN_ID -n firmware-ax3000t-25.12.7-awg31 -D ax3000t
+(cd ax3000t && sha256sum -c SHA256SUMS)
+```
+
+Manual builds upload artifacts for 30 days. They do not publish a release or
+flash hardware. Each firmware artifact includes the sysupgrade file, a package
+manifest and SHA256SUMS. For local assembly on x86_64 Linux run
+`bash scripts/build-image.sh ax3000t /path/to/three-apks` in a clean checkout
+with the same SDK outputs. The script requires a fresh dist directory.
+
+Images include dnsmasq-full, LuCI with TLS, firewall and package management,
+curl, CA certificates, SHA256 utilities and AmneziaWG 3.1. Site configuration,
+private keys, custom scripts, scheduled tasks and routing data are external.
+Before any upgrade, save configuration and custom files separately and check
+the board, storage layout, image checksum and `sysupgrade -T /tmp/IMAGE` on
+the target. A passing test does not check boot or restore site services.
+Never force compatibility or use the stock image on a U-Boot mod layout.
+
 ## What it builds
 
 - `kmod-amneziawg`
@@ -33,7 +72,7 @@ Earlier AWG 2.0 packages for OpenWrt `24.10.2`, `25.12.2`, and `25.12.3` remain 
 ## Default build target
 
 - AmneziaWG `3.1` (kernel source `v3.1.20260906`, tools source `v3.1.20260812`)
-- OpenWrt `25.12.5`
+- OpenWrt `25.12.7`
 - `mediatek/filogic`
 - `aarch64_cortex-a53`
 
@@ -47,9 +86,9 @@ dist/<openwrt_release>/<target>-<subtarget>-<pkgarch>/
 
 GitHub Actions artifact names:
 
-- `openwrt-awg3.1_25.12.5_mediatek_filogic_aarch64_cortex-a53-kmod-amneziawg`
-- `openwrt-awg3.1_25.12.5_mediatek_filogic_aarch64_cortex-a53-amneziawg-tools`
-- `openwrt-awg3.1_25.12.5_mediatek_filogic_aarch64_cortex-a53-luci-proto-amneziawg`
+- `openwrt-awg3.1_25.12.7_mediatek_filogic_aarch64_cortex-a53-kmod-amneziawg`
+- `openwrt-awg3.1_25.12.7_mediatek_filogic_aarch64_cortex-a53-amneziawg-tools`
+- `openwrt-awg3.1_25.12.7_mediatek_filogic_aarch64_cortex-a53-luci-proto-amneziawg`
 
 Existing AWG 2.0 GitHub release assets:
 
